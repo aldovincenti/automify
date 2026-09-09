@@ -840,23 +840,23 @@ console.log(support.email);</code></pre>
 
         <section id="anthropic">
           <p class="section-kicker">Anthropic details</p>
-          <h2>Anthropic computer-use settings stay explicit and overridable.</h2>
+          <h2>Anthropic computer use follows the selected model.</h2>
           <p>
-            With the built-in Anthropic provider, a model such as `claude-sonnet-4-20250514` uses Automify's current
-            Anthropic computer-use defaults unless you override them.
+            The built-in Anthropic provider automatically selects the stable `computer_toolset_20260801` protocol for
+            Opus 5, Opus 4.8, Sonnet 5, Fable 5/5.1, and Mythos 5/5.1. It selects the compatible legacy computer tool
+            and matching beta header for currently supported 4.x and Haiku models.
           </p>
           <pre><code>const automify = initAutomify({
   provider: {
     type: "anthropic",
     apiKey: process.env.ANTHROPIC_API_KEY,
-    model: "claude-sonnet-4-20250514",
-    betas: ["computer-use-2025-01-24"],
-    computerToolType: "computer_20250124"
+    model: "claude-opus-5"
   }
 });</code></pre>
           <p>
-            If Anthropic updates the beta header or computer tool schema for the model you want, set both fields
-            together so the request stays internally consistent.
+            Use `computerToolType`, `betas`, or `computerToolsetConfigs` only when you need to override the automatic
+            selection. Unsupported toolset members are disabled by default so every advertised action maps to the
+            Automify computer adapters.
           </p>
         </section>
 

@@ -14,6 +14,17 @@ import { buildOutputInstruction } from "./result.js";
 const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
 const DEFAULT_ANTHROPIC_VERSION = "2023-06-01";
 const DEFAULT_MAX_TOKENS = 4096;
+const STABLE_COMPUTER_TOOL_TYPE = "computer_toolset_20260801";
+const LEGACY_COMPUTER_TOOL_TYPE = "computer_20251124";
+const OLDEST_COMPUTER_TOOL_TYPE = "computer_20250124";
+const DEFAULT_COMPUTER_TOOLSET_CONFIGS = {
+  cursor_position: { enabled: false },
+  hold_key: { enabled: false },
+  left_mouse_down: { enabled: false },
+  left_mouse_up: { enabled: false },
+  triple_click: { enabled: false },
+  zoom: { enabled: false }
+};
 
 export function createAnthropicModelAdapter(options = {}) {
   return new AnthropicModelAdapter(options);
@@ -24,10 +35,11 @@ export class AnthropicModelAdapter {
     anthropicApiKey,
     baseURL = DEFAULT_ANTHROPIC_BASE_URL,
     version = DEFAULT_ANTHROPIC_VERSION,
-    betas = ["computer-use-2025-01-24"],
+    betas,
     fetchImpl = globalThis.fetch,
     maxTokens = DEFAULT_MAX_TOKENS,
-    computerToolType = "computer_20250124",
+    computerToolType,
+    computerToolsetConfigs,
     requestTransform,
     responseTransform
   } = {}) {
@@ -38,6 +50,7 @@ export class AnthropicModelAdapter {
     this.fetch = fetchImpl;
     this.maxTokens = maxTokens;
     this.computerToolType = computerToolType;
+    this.computerToolsetConfigs = computerToolsetConfigs;
     this.requestTransform = requestTransform;
     this.responseTransform = responseTransform;
     this.transcripts = new Map();
@@ -60,7 +73,7 @@ export class AnthropicModelAdapter {
 
     const res = await this.fetch(`${this.baseURL}/messages`, {
       method: "POST",
-      headers: this.#headers(),
+      headers: this.#headers(finalRequest),
       body: JSON.stringify(finalRequest)
     });
     const text = await res.text();
@@ -81,7 +94,7 @@ export class AnthropicModelAdapter {
       compactMessagesForStorage(
         [
           ...previous,
-          ...this.#userMessagesFromPayload(payload, context),
+          ...this.#userMessagesFromPayload(payload, context, previous),
           { role: "assistant", content: finalData.content ?? [] }
         ],
         context
@@ -91,15 +104,16 @@ export class AnthropicModelAdapter {
     return automifyResponse;
   }
 
-  #headers() {
+  #headers(request) {
     const headers = {
       "x-api-key": this.anthropicApiKey,
       "anthropic-version": this.version,
       "content-type": "application/json"
     };
 
-    if (this.betas?.length) {
-      headers["anthropic-beta"] = Array.isArray(this.betas) ? this.betas.join(",") : this.betas;
+    const betas = this.betas === undefined ? inferredComputerBetas(request?.tools) : this.betas;
+    if (betas?.length) {
+      headers["anthropic-beta"] = Array.isArray(betas) ? betas.join(",") : betas;
     }
 
     return headers;
@@ -108,10 +122,11 @@ export class AnthropicModelAdapter {
   async #toAnthropicRequest(payload, context) {
     const previous = payload.previous_response_id ? (this.transcripts.get(payload.previous_response_id) ?? []) : [];
     const messages = compactMessagesForRequest(
-      [...previous, ...this.#userMessagesFromPayload(payload, context)],
+      [...previous, ...this.#userMessagesFromPayload(payload, context, previous)],
       context
     );
     const tools = this.#toolsFromPayload(payload);
+    const usesStableComputerToolset = tools.some((tool) => tool.type === STABLE_COMPUTER_TOOL_TYPE);
 
     return removeUndefined({
       model: assertModel(payload.model),
@@ -123,12 +138,16 @@ export class AnthropicModelAdapter {
       system: payload.system ?? payload.instructions,
       metadata: payload.metadata,
       thinking: payload.thinking,
+      tool_choice:
+        payload.tool_choice ??
+        payload.toolChoice ??
+        (usesStableComputerToolset ? { type: "auto", disable_parallel_tool_use: true } : undefined),
       messages,
       tools: tools.length ? tools : undefined
     });
   }
 
-  #userMessagesFromPayload(payload, context) {
+  #userMessagesFromPayload(payload, context, previous = []) {
     const outputInstruction = buildOutputInstruction(payload.text);
 
     if (context.phase === "continue") {
@@ -136,11 +155,7 @@ export class AnthropicModelAdapter {
 
       for (const item of payload.input ?? []) {
         if (item.type === "computer_call_output") {
-          content.push({
-            type: "tool_result",
-            tool_use_id: item.call_id,
-            content: computerResultContent(item)
-          });
+          content.push(...computerToolResults(item, previous));
         }
 
         if (item.type === "function_call_output") {
@@ -182,15 +197,23 @@ export class AnthropicModelAdapter {
   #toolsFromPayload(payload) {
     const tools = [];
     const screenshotDimensions = imageDimensions(getLastComputerScreenshot(payload)?.buffer);
+    const computerToolType = this.computerToolType ?? computerToolTypeForModel(payload.model);
 
     for (const tool of payload.tools ?? []) {
       if (tool.type === "computer") {
-        tools.push({
-          type: this.computerToolType,
-          name: "computer",
-          display_width_px: screenshotDimensions?.width ?? tool.display_width ?? tool.displayWidth ?? 1024,
-          display_height_px: screenshotDimensions?.height ?? tool.display_height ?? tool.displayHeight ?? 768
-        });
+        if (computerToolType === STABLE_COMPUTER_TOOL_TYPE) {
+          tools.push({
+            type: computerToolType,
+            configs: mergeToolsetConfigs(DEFAULT_COMPUTER_TOOLSET_CONFIGS, this.computerToolsetConfigs)
+          });
+        } else {
+          tools.push({
+            type: computerToolType,
+            name: "computer",
+            display_width_px: screenshotDimensions?.width ?? tool.display_width ?? tool.displayWidth ?? 1024,
+            display_height_px: screenshotDimensions?.height ?? tool.display_height ?? tool.displayHeight ?? 768
+          });
+        }
       } else if (tool.type === "function") {
         tools.push({
           name: tool.name,
@@ -205,6 +228,7 @@ export class AnthropicModelAdapter {
 
   #fromAnthropicResponse(data, context, payload = {}) {
     const output = [];
+    const stableComputerUses = (data.content ?? []).filter(isStableComputerToolUse);
 
     for (const item of data.content ?? []) {
       if (item.type === "text" && item.text) {
@@ -212,6 +236,8 @@ export class AnthropicModelAdapter {
       }
 
       if (item.type === "tool_use") {
+        if (isStableComputerToolUse(item)) continue;
+
         if (item.name === "run_command") {
           output.push(
             runCommandCall(item.input?.command ?? "", {
@@ -231,6 +257,16 @@ export class AnthropicModelAdapter {
           });
         }
       }
+    }
+
+    if (stableComputerUses.length) {
+      const actions = stableComputerUses.flatMap((item) => mapAnthropicComputerActions(item.name, item.input));
+      output.push(
+        computerCall(actions[0] ?? { type: "screenshot" }, {
+          callId: stableComputerUses[0].id,
+          actions
+        })
+      );
     }
 
     return response({
@@ -306,6 +342,41 @@ function computerResultContent(item) {
   return content.length ? content : "Done.";
 }
 
+function computerToolResults(item, previous) {
+  const latestAssistant = [...previous].reverse().find((message) => message?.role === "assistant");
+  const stableUses = (latestAssistant?.content ?? []).filter(isStableComputerToolUse);
+
+  if (stableUses.length && stableUses.some((toolUse) => toolUse.id === item.call_id)) {
+    return stableUses.map((toolUse) => ({
+      type: "tool_result",
+      tool_use_id: toolUse.id,
+      toolset_name: "computer",
+      content: stableComputerResultContent(toolUse, item)
+    }));
+  }
+
+  return [
+    {
+      type: "tool_result",
+      tool_use_id: item.call_id,
+      content: computerResultContent(item)
+    }
+  ];
+}
+
+function stableComputerResultContent(toolUse, item) {
+  if (toolUse.name === "screenshot" || toolUse.name === "zoom") {
+    return computerResultContent(item);
+  }
+
+  const text = item.current_url ? `OK\nCurrent URL: ${item.current_url}` : "OK";
+  return [{ type: "text", text }];
+}
+
+function isStableComputerToolUse(item) {
+  return item?.type === "tool_use" && item.toolset_name === "computer";
+}
+
 function imageBlock(imageUrl) {
   const image = parseDataUrl(imageUrl);
   return {
@@ -354,10 +425,62 @@ function mapAnthropicComputerAction(input = {}) {
     case "screenshot":
       return { type: "screenshot" };
     case "wait":
-      return { type: "wait" };
+      return {
+        type: "wait",
+        duration_ms: Math.max(0, Number(input.duration ?? 1) || 0) * 1000
+      };
     default:
       return input.type ? input : { ...input, type: action ?? "unknown" };
   }
+}
+
+function mapAnthropicComputerActions(name, input = {}) {
+  if (name === "key") {
+    const repeat = Math.min(100, Math.max(1, Number.parseInt(input.repeat, 10) || 1));
+    return Array.from({ length: repeat }, () => mapAnthropicComputerAction({ ...input, action: name }));
+  }
+
+  if (name === "left_click_drag") {
+    const start = input.start_coordinate ?? [0, 0];
+    const end = input.coordinate ?? start;
+    return [{ type: "drag", x: start[0] ?? 0, y: start[1] ?? 0, path: [{ x: end[0] ?? 0, y: end[1] ?? 0 }] }];
+  }
+
+  return [mapAnthropicComputerAction({ ...input, action: name })];
+}
+
+function computerToolTypeForModel(model) {
+  const value = String(model ?? "").toLowerCase();
+
+  if (
+    /claude-(?:fable|mythos)-5(?:-1)?(?:$|[-:])/.test(value) ||
+    /claude-opus-(?:4-8|5)(?:$|[-:])/.test(value) ||
+    /claude-sonnet-5(?:$|[-:])/.test(value)
+  ) {
+    return STABLE_COMPUTER_TOOL_TYPE;
+  }
+
+  if (/claude-opus-4-(?:5|6|7)(?:$|[-:])/.test(value) || /claude-sonnet-4-6(?:$|[-:])/.test(value)) {
+    return LEGACY_COMPUTER_TOOL_TYPE;
+  }
+
+  return OLDEST_COMPUTER_TOOL_TYPE;
+}
+
+function inferredComputerBetas(tools = []) {
+  const types = new Set(tools.map((tool) => tool?.type));
+  if (types.has(LEGACY_COMPUTER_TOOL_TYPE)) return ["computer-use-2025-11-24"];
+  if (types.has(OLDEST_COMPUTER_TOOL_TYPE)) return ["computer-use-2025-01-24"];
+  return [];
+}
+
+function mergeToolsetConfigs(defaults, overrides) {
+  if (!overrides) return defaults;
+  const result = { ...defaults };
+  for (const [name, config] of Object.entries(overrides)) {
+    result[name] = { ...(defaults[name] ?? {}), ...config };
+  }
+  return result;
 }
 
 function removeUndefined(object) {

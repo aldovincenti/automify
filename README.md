@@ -736,13 +736,17 @@ const automify = initAutomify({
   provider: {
     type: "anthropic",
     apiKey: process.env.ANTHROPIC_API_KEY,
-    model: "claude-sonnet-4-20250514",
+    model: "claude-opus-5",
     // Optional: provider-specific settings.
-    maxTokens: 4096,
-    betas: ["computer-use-2025-01-24"]
+    maxTokens: 4096
   }
 });
 ```
+
+Anthropic computer use is selected automatically from the model. Opus 5, Opus 4.8, Sonnet 5, Fable 5/5.1, and
+Mythos 5/5.1 use the stable `computer_toolset_20260801` protocol without a beta header. Opus 4.5–4.7 and Sonnet
+4.6 use `computer_20251124`; Sonnet 4.5 and Haiku 4.5 use `computer_20250124`, with the matching beta header added
+automatically. `computerToolType`, `betas`, and `computerToolsetConfigs` remain available as explicit overrides.
 
 ```js
 const automify = initAutomify({

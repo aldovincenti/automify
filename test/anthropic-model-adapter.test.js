@@ -81,6 +81,200 @@ test("Anthropic adapter converts computer tool use to computer calls", async () 
   assert.deepEqual(result.output[0].action, { type: "click", x: 10, y: 20, button: "left" });
 });
 
+test("Anthropic adapter selects the stable computer toolset for supported models", async () => {
+  const requests = [];
+  const adapter = createAnthropicModelAdapter({
+    anthropicApiKey: "anthropic_key",
+    fetchImpl: async (_url, init) => {
+      requests.push({ headers: init.headers, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ id: "msg_1", content: [{ type: "text", text: "Done" }] }), {
+        status: 200
+      });
+    }
+  });
+
+  await adapter.createResponse(
+    {
+      model: "claude-opus-5",
+      input: [{ role: "user", content: [{ type: "input_text", text: "Look" }] }],
+      tools: [{ type: "computer", displayWidth: 1280, displayHeight: 800 }]
+    },
+    { surface: "computer", phase: "initial" }
+  );
+
+  assert.equal(requests[0].headers["anthropic-beta"], undefined);
+  assert.deepEqual(requests[0].body.tools[0], {
+    type: "computer_toolset_20260801",
+    configs: {
+      cursor_position: { enabled: false },
+      hold_key: { enabled: false },
+      left_mouse_down: { enabled: false },
+      left_mouse_up: { enabled: false },
+      triple_click: { enabled: false },
+      zoom: { enabled: false }
+    }
+  });
+  assert.deepEqual(requests[0].body.tool_choice, { type: "auto", disable_parallel_tool_use: true });
+});
+
+test("Anthropic adapter selects current legacy computer versions by model", async () => {
+  const requests = [];
+  const adapter = createAnthropicModelAdapter({
+    anthropicApiKey: "anthropic_key",
+    fetchImpl: async (_url, init) => {
+      requests.push({ headers: init.headers, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ id: `msg_${requests.length}`, content: [{ type: "text", text: "Done" }] }), {
+        status: 200
+      });
+    }
+  });
+  const input = [{ role: "user", content: [{ type: "input_text", text: "Look" }] }];
+  const tools = [{ type: "computer", displayWidth: 1024, displayHeight: 768 }];
+
+  await adapter.createResponse({ model: "claude-opus-4-7", input, tools }, { surface: "computer", phase: "initial" });
+  await adapter.createResponse(
+    { model: "claude-sonnet-4-5-20250929", input, tools },
+    { surface: "computer", phase: "initial" }
+  );
+
+  assert.equal(requests[0].headers["anthropic-beta"], "computer-use-2025-11-24");
+  assert.equal(requests[0].body.tools[0].type, "computer_20251124");
+  assert.equal(requests[0].body.tools[0].name, "computer");
+  assert.equal(requests[1].headers["anthropic-beta"], "computer-use-2025-01-24");
+  assert.equal(requests[1].body.tools[0].type, "computer_20250124");
+});
+
+test("Anthropic adapter covers the supported computer-use model families", async () => {
+  const requests = [];
+  const adapter = createAnthropicModelAdapter({
+    anthropicApiKey: "anthropic_key",
+    fetchImpl: async (_url, init) => {
+      requests.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ id: `msg_${requests.length}`, content: [{ type: "text", text: "Done" }] }), {
+        status: 200
+      });
+    }
+  });
+  const cases = [
+    ["claude-fable-5-1", "computer_toolset_20260801"],
+    ["claude-fable-5", "computer_toolset_20260801"],
+    ["claude-mythos-5-1", "computer_toolset_20260801"],
+    ["claude-mythos-5", "computer_toolset_20260801"],
+    ["claude-opus-5", "computer_toolset_20260801"],
+    ["claude-opus-4-8", "computer_toolset_20260801"],
+    ["claude-sonnet-5", "computer_toolset_20260801"],
+    ["claude-opus-4-7", "computer_20251124"],
+    ["claude-opus-4-6", "computer_20251124"],
+    ["claude-opus-4-5-20251101", "computer_20251124"],
+    ["claude-sonnet-4-6", "computer_20251124"],
+    ["claude-sonnet-4-5-20250929", "computer_20250124"],
+    ["claude-haiku-4-5-20251001", "computer_20250124"]
+  ];
+
+  for (const [model] of cases) {
+    await adapter.createResponse(
+      {
+        model,
+        input: [{ role: "user", content: [{ type: "input_text", text: "Look" }] }],
+        tools: [{ type: "computer" }]
+      },
+      { surface: "computer", phase: "initial" }
+    );
+  }
+
+  assert.deepEqual(
+    requests.map((request) => request.tools[0].type),
+    cases.map(([, type]) => type)
+  );
+});
+
+test("Anthropic adapter keeps computer protocol overrides available", async () => {
+  const requests = [];
+  const adapter = createAnthropicModelAdapter({
+    anthropicApiKey: "anthropic_key",
+    computerToolType: "computer_20251124",
+    fetchImpl: async (_url, init) => {
+      requests.push({ headers: init.headers, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ id: "msg_1", content: [{ type: "text", text: "Done" }] }), {
+        status: 200
+      });
+    }
+  });
+
+  await adapter.createResponse(
+    {
+      model: "claude-opus-5",
+      input: [{ role: "user", content: [{ type: "input_text", text: "Look" }] }],
+      tools: [{ type: "computer" }]
+    },
+    { surface: "computer", phase: "initial" }
+  );
+
+  assert.equal(requests[0].body.tools[0].type, "computer_20251124");
+  assert.equal(requests[0].headers["anthropic-beta"], "computer-use-2025-11-24");
+});
+
+test("Anthropic adapter translates stable computer member calls and results", async () => {
+  const requests = [];
+  const responses = [
+    {
+      id: "msg_1",
+      content: [
+        {
+          type: "tool_use",
+          id: "toolu_1",
+          name: "left_click",
+          toolset_name: "computer",
+          input: { coordinate: [10, 20] }
+        }
+      ]
+    },
+    { id: "msg_2", content: [{ type: "text", text: "Done" }] }
+  ];
+  const adapter = createAnthropicModelAdapter({
+    anthropicApiKey: "anthropic_key",
+    fetchImpl: async (_url, init) => {
+      requests.push(JSON.parse(init.body));
+      return new Response(JSON.stringify(responses.shift()), { status: 200 });
+    }
+  });
+
+  const first = await adapter.createResponse(
+    {
+      model: "claude-opus-5",
+      input: [{ role: "user", content: [{ type: "input_text", text: "Click" }] }],
+      tools: [{ type: "computer" }]
+    },
+    { surface: "computer", phase: "initial" }
+  );
+  await adapter.createResponse(
+    {
+      model: "claude-opus-5",
+      previous_response_id: first.id,
+      input: [
+        {
+          type: "computer_call_output",
+          call_id: first.output[0].call_id,
+          output: {
+            type: "computer_screenshot",
+            image_url: `data:image/png;base64,${pngHeader(1280, 800).toString("base64")}`
+          }
+        }
+      ],
+      tools: [{ type: "computer" }]
+    },
+    { surface: "computer", phase: "continue" }
+  );
+
+  assert.deepEqual(first.output[0].action, { type: "click", x: 10, y: 20, button: "left" });
+  assert.deepEqual(requests[1].messages.at(-1).content[0], {
+    type: "tool_result",
+    tool_use_id: "toolu_1",
+    toolset_name: "computer",
+    content: [{ type: "text", text: "OK" }]
+  });
+});
+
 test("Anthropic adapter declares the sent screenshot dimensions for computer use", async () => {
   const requests = [];
   const adapter = createAnthropicModelAdapter({

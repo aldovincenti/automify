@@ -1341,6 +1341,7 @@ export interface AnthropicModelAdapterOptions {
   fetchImpl?: typeof fetch;
   maxTokens?: number;
   computerToolType?: string;
+  computerToolsetConfigs?: Record<string, { enabled?: boolean; defer_loading?: boolean }>;
   requestTransform?: (
     request: Record<string, unknown>,
     context: { payload: Record<string, unknown>; context?: ModelAdapterContext }
