@@ -42,7 +42,9 @@ try {
     imageUrl: options.imageUrl,
     defaultImageCache: options.defaultImageCache,
     preparedImageProfile: options.desktop ? "desktop" : undefined,
-    preparedPackages: options.desktop ? uniquePackages([...DEFAULT_QEMU_DESKTOP_PACKAGES, ...options.packages]) : options.packages,
+    preparedPackages: options.desktop
+      ? uniquePackages([...DEFAULT_QEMU_DESKTOP_PACKAGES, ...options.packages])
+      : options.packages,
     startupTimeoutMs: options.timeoutMs,
     timeoutMs: options.timeoutMs,
     spawn,

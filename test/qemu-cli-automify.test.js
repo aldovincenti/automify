@@ -449,9 +449,9 @@ test("QemuCliSession uses the prepared image cache by default", async () => {
       900_000
     );
 
-    const startup = calls.find(
-      ([command, args]) => command === "ssh" && args.at(-1)?.includes?.("mkdir -p '\/workspace'")
-    )[1].at(-1);
+    const startup = calls
+      .find(([command, args]) => command === "ssh" && args.at(-1)?.includes?.("mkdir -p '\/workspace'"))[1]
+      .at(-1);
     assert.doesNotMatch(startup, /apt-get update/);
   } finally {
     await session.close();
@@ -480,7 +480,10 @@ test("QEMU runtime wires firmware and CPU settings into the VM command", () => {
 });
 
 test("QEMU Linux default accelerator falls back to TCG when KVM is unavailable", () => {
-  assert.equal(defaultQemuAccel({ existsSync: () => false }), process.platform === "linux" ? "tcg" : defaultQemuAccel());
+  assert.equal(
+    defaultQemuAccel({ existsSync: () => false }),
+    process.platform === "linux" ? "tcg" : defaultQemuAccel()
+  );
 });
 
 test("QEMU firmware default honors explicit environment override", () => {

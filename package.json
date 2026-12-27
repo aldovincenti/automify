@@ -49,8 +49,8 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "jimp": "^1.6.1",
-    "playwright": ">=1.40.0"
+    "jimp": "^1.7.0",
+    "playwright": "^1.66.1"
   },
   "peerDependencies": {
     "zod": "^4.0.0"
@@ -75,6 +75,6 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "prettier": "^3.8.3"
+    "prettier": "^3.10.3"
   }
 }
