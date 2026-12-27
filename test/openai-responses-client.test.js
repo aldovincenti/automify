@@ -24,7 +24,7 @@ test("OpenAIResponsesClient posts to the Responses API with bearer auth", async 
   assert.deepEqual(JSON.parse(requests[0].init.body), { model: "gpt-5.5", input: [] });
 });
 
-test("OpenAIResponsesClient maps generic computer tools to the GA OpenAI Responses wire format", async () => {
+test("OpenAIResponsesClient sends the GA computer tool and screenshot to current GPT models", async () => {
   const requests = [];
   const client = new OpenAIResponsesClient({
     openaiApiKey: "token_123",
@@ -35,24 +35,23 @@ test("OpenAIResponsesClient maps generic computer tools to the GA OpenAI Respons
     }
   });
 
-  await client.createResponse({
-    model: "gpt-5.5",
-    tools: [
-      {
-        type: "computer",
-        environment: "browser",
-        displayWidth: 1024,
-        displayHeight: 768
-      }
-    ],
-    input: []
-  });
-
-  assert.deepEqual(JSON.parse(requests[0].init.body).tools, [
+  const tools = [{ type: "computer", environment: "browser", displayWidth: 1024, displayHeight: 768 }];
+  const input = [
     {
-      type: "computer"
+      type: "computer_call_output",
+      call_id: "call_123",
+      output: { type: "computer_screenshot", image_url: "data:image/png;base64,AA==" }
     }
-  ]);
+  ];
+  const models = ["gpt-5.6-sol", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"];
+  for (const model of models) {
+    await client.createResponse({ model, tools, previous_response_id: "resp_previous", input });
+  }
+
+  assert.deepEqual(
+    requests.map(({ init }) => JSON.parse(init.body)),
+    models.map((model) => ({ model, tools: [{ type: "computer" }], previous_response_id: "resp_previous", input }))
+  );
 });
 
 test("OpenAIResponsesClient keeps the legacy preview computer wire format for the preview model", async () => {

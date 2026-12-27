@@ -149,13 +149,18 @@ test("Anthropic adapter covers the supported computer-use model families", async
   const adapter = createAnthropicModelAdapter({
     anthropicApiKey: "anthropic_key",
     fetchImpl: async (_url, init) => {
-      requests.push(JSON.parse(init.body));
+      requests.push({ body: JSON.parse(init.body), headers: init.headers });
       return new Response(JSON.stringify({ id: `msg_${requests.length}`, content: [{ type: "text", text: "Done" }] }), {
         status: 200
       });
     }
   });
   const cases = [
+    ["claude-opus-5-6", "computer_toolset_20260801"],
+    ["claude-sonnet-5-6", "computer_toolset_20260801"],
+    ["claude-fable-5-2", "computer_toolset_20260801"],
+    ["claude-mythos-5-2", "computer_toolset_20260801"],
+    ["claude-haiku-5-5", "computer_toolset_20260801"],
     ["claude-fable-5-1", "computer_toolset_20260801"],
     ["claude-fable-5", "computer_toolset_20260801"],
     ["claude-mythos-5-1", "computer_toolset_20260801"],
@@ -183,9 +188,14 @@ test("Anthropic adapter covers the supported computer-use model families", async
   }
 
   assert.deepEqual(
-    requests.map((request) => request.tools[0].type),
+    requests.map(({ body }) => body.tools[0].type),
     cases.map(([, type]) => type)
   );
+  for (const { body, headers } of requests) {
+    if (body.tools[0].type === "computer_toolset_20260801") {
+      assert.equal(headers["anthropic-beta"], undefined, body.model);
+    }
+  }
 });
 
 test("Anthropic adapter keeps computer protocol overrides available", async () => {
@@ -315,93 +325,89 @@ test("Anthropic adapter declares the sent screenshot dimensions for computer use
   assert.equal(requests[0].tools[0].display_height_px, 936);
 });
 
-test("Anthropic adapter compacts computer screenshots between turns", async () => {
-  const requests = [];
-  const adapter = createAnthropicModelAdapter({
-    anthropicApiKey: "anthropic_key",
-    fetchImpl: async (_url, init) => {
-      requests.push(JSON.parse(init.body));
-      const index = requests.length;
-      return new Response(
-        JSON.stringify({
-          id: `msg_${index}`,
-          content: [
-            {
-              type: "tool_use",
-              id: `toolu_${index}`,
-              name: "computer",
-              input: { action: index === 1 ? "screenshot" : "left_click", coordinate: [10, 20] }
-            }
-          ]
-        }),
-        { status: 200 }
-      );
+for (const [surface, model] of [
+  ["browser", "claude-sonnet-5-6"],
+  ["localComputer", "claude-haiku-5-5"]
+]) {
+  test(`Anthropic preserves signed history across ${surface} turns`, async () => {
+    const requests = [];
+    const replies = ["click", "screenshot"].map((name, index) => ({
+      id: `msg_${index}`,
+      content: [
+        { type: "thinking", thinking: "", signature: `signature_${index}` },
+        {
+          type: "tool_use",
+          id: `toolu_${index}`,
+          toolset_name: "computer",
+          name,
+          input: name === "click" ? { coordinate: [10, 20] } : {}
+        }
+      ]
+    }));
+    replies.push({ id: "msg_done", content: [{ type: "text", text: "Done" }] });
+
+    const automify = initAutomify({
+      provider: {
+        type: "anthropic",
+        apiKey: "anthropic_key",
+        model,
+        fetchImpl: async (_url, init) => {
+          assert.equal(init.headers["anthropic-beta"], undefined);
+          requests.push(JSON.parse(init.body));
+          return Response.json(replies[requests.length - 1]);
+        }
+      },
+      requestOptions: { instructions: "Inspect this test fixture." },
+      silent: true
+    });
+    let screenshots = 0;
+    const actions = [];
+    const runner = await automify[surface]({
+      sendInitialScreenshot: true,
+      computer: {
+        async execute(action) {
+          actions.push(action);
+        },
+        async screenshot() {
+          return pngHeader(800 + screenshots++, 600);
+        }
+      }
+    });
+
+    try {
+      const result = await runner.do("Inspect the window");
+      assert.equal(result.completed, true);
+      assert.equal(result.steps.length, 2);
+    } finally {
+      await runner.close();
+    }
+
+    assert.deepEqual(actions, [{ type: "click", x: 10, y: 20, button: "left" }, { type: "screenshot" }]);
+    assert.deepEqual(
+      requests[0].messages[0].content.map(({ type }) => type),
+      ["text", "image"]
+    );
+    assert.deepEqual(
+      requests.map(({ messages }) => messages.length),
+      [1, 3, 5]
+    );
+    for (let index = 1; index < requests.length; index += 1) {
+      const previous = requests[index - 1];
+      const current = requests[index];
+      assert.deepEqual(current.messages.slice(0, -1), [
+        ...previous.messages,
+        { role: "assistant", content: replies[index - 1].content }
+      ]);
+      assert.equal(current.system, previous.system);
+      assert.deepEqual(current.tools, previous.tools);
+      assert.equal(current.tools[0].type, "computer_toolset_20260801");
+      const [toolResult] = current.messages.at(-1).content;
+      assert.equal(toolResult.toolset_name, "computer");
+      assert.equal(toolResult.tool_use_id, `toolu_${index - 1}`);
+      assert.equal(toolResult.content[0].type, index === 1 ? "text" : "image");
     }
   });
-
-  await adapter.createResponse(
-    {
-      model: "claude-test",
-      input: [
-        {
-          role: "user",
-          content: [
-            { type: "input_text", text: "Open Calendar" },
-            { type: "input_image", image_url: `data:image/png;base64,${pngHeader(1280, 800).toString("base64")}` }
-          ]
-        }
-      ],
-      tools: [{ type: "computer" }]
-    },
-    { surface: "computer", phase: "initial" }
-  );
-
-  await adapter.createResponse(
-    {
-      model: "claude-test",
-      previous_response_id: "msg_1",
-      input: [
-        {
-          type: "computer_call_output",
-          call_id: "toolu_1",
-          output: {
-            type: "computer_screenshot",
-            image_url: `data:image/png;base64,${pngHeader(1280, 800).toString("base64")}`
-          }
-        }
-      ],
-      tools: [{ type: "computer" }]
-    },
-    { surface: "computer", phase: "continue" }
-  );
-
-  await adapter.createResponse(
-    {
-      model: "claude-test",
-      previous_response_id: "msg_2",
-      input: [
-        {
-          type: "computer_call_output",
-          call_id: "toolu_2",
-          output: {
-            type: "computer_screenshot",
-            image_url: `data:image/png;base64,${pngHeader(1280, 800).toString("base64")}`
-          }
-        }
-      ],
-      tools: [{ type: "computer" }]
-    },
-    { surface: "computer", phase: "continue" }
-  );
-
-  assert.equal(requests[2].messages.length, 3);
-  assert.equal(requests[2].messages[0].role, "user");
-  assert.equal(requests[2].messages[0].content.length, 1);
-  assert.equal(requests[2].messages[0].content[0].text, "Open Calendar");
-  assert.equal(requests[2].messages[1].role, "assistant");
-  assert.equal(requests[2].messages[2].role, "user");
-  assert.equal(requests[2].messages[2].content[0].type, "tool_result");
-});
+}
 
 test("Anthropic adapter turns structured output config into JSON instructions", async () => {
   const requests = [];
@@ -545,34 +551,48 @@ test("Anthropic adapter normalizes prose-wrapped structured JSON responses", asy
   assert.equal(result.output[0].content[0].text, '{"id":"1","firstName":"Ada","lastName":"Lovelace"}');
 });
 
-test("initAutomify can select Anthropic provider", async () => {
+test("Anthropic CLI preserves its system instructions after a tool call", async () => {
   const requests = [];
+  const firstReply = {
+    id: "msg_1",
+    content: [
+      { type: "thinking", thinking: "", signature: "signature" },
+      { type: "tool_use", id: "toolu_1", name: "run_command", input: { command: "printf done" } }
+    ]
+  };
   const automify = initAutomify({
     provider: {
       type: "anthropic",
       apiKey: "anthropic_key",
-      model: "claude-test",
+      model: "claude-opus-5-6",
       fetchImpl: async (_url, init) => {
         requests.push(JSON.parse(init.body));
-        return new Response(
-          JSON.stringify({
-            id: "msg_1",
-            content: [{ type: "text", text: "Done" }]
-          }),
-          { status: 200 }
+        return Response.json(
+          requests.length === 1 ? firstReply : { id: "msg_2", content: [{ type: "text", text: "Done" }] }
         );
       }
-    }
+    },
+    silent: true
   });
   const cli = automify.cli({
-    runner: async () => ({ exitCode: 0, stdout: "", stderr: "" })
+    approval: "never",
+    allowedCommands: ["printf"],
+    runner: async () => ({ exitCode: 0, stdout: "done", stderr: "" })
   });
 
-  const result = await cli.do("Say done");
+  const result = await cli.do("Check the output");
 
-  assert.equal(result.response.id, "msg_1");
-  assert.equal(result.response.output[0].content[0].text, "Done");
-  assert.equal(requests[0].model, "claude-test");
+  assert.equal(result.response.id, "msg_2");
+  assert.equal(requests[0].model, "claude-opus-5-6");
+  assert.deepEqual(requests[0].tool_choice, { type: "auto" });
+  assert.match(requests[0].system, /printf/);
+  assert.equal(requests[1].system, requests[0].system);
+  assert.deepEqual(requests[1].tools, requests[0].tools);
+  assert.deepEqual(requests[1].messages.slice(0, -1), [
+    ...requests[0].messages,
+    { role: "assistant", content: firstReply.content }
+  ]);
+  assert.equal(requests[1].messages.at(-1).content[0].tool_use_id, "toolu_1");
 });
 
 function pngHeader(width, height) {

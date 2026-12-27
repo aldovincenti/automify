@@ -1,6 +1,5 @@
 import {
   computerCall,
-  getFunctionOutputs,
   getLastComputerScreenshot,
   getInputText,
   message,
@@ -9,6 +8,7 @@ import {
   runCommandCall
 } from "./adapter-toolkit.js";
 import { AutomifyError } from "./errors.js";
+import { modelRun } from "./model-adapter.js";
 import { buildOutputInstruction } from "./result.js";
 
 const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
@@ -31,6 +31,8 @@ export function createAnthropicModelAdapter(options = {}) {
 }
 
 export class AnthropicModelAdapter {
+  #runTranscripts = new WeakMap();
+
   constructor({
     anthropicApiKey,
     baseURL = DEFAULT_ANTHROPIC_BASE_URL,
@@ -65,7 +67,10 @@ export class AnthropicModelAdapter {
   }
 
   async createResponse(payload, context = {}) {
-    const request = await this.#toAnthropicRequest(payload, context);
+    const transcripts = this.#transcriptsFor(context[modelRun]);
+    const previous = transcripts.get(payload.previous_response_id);
+    const request = this.#toAnthropicRequest(payload, context, previous);
+    const { system, tools } = request;
     const finalRequest =
       typeof this.requestTransform === "function"
         ? await this.requestTransform(request, { payload, context })
@@ -87,21 +92,29 @@ export class AnthropicModelAdapter {
       typeof this.responseTransform === "function"
         ? await this.responseTransform(data, { payload, context, request: finalRequest })
         : data;
-    const automifyResponse = this.#fromAnthropicResponse(finalData, context, payload);
-    const previous = payload.previous_response_id ? (this.transcripts.get(payload.previous_response_id) ?? []) : [];
-    this.transcripts.set(
-      automifyResponse.id,
-      compactMessagesForStorage(
-        [
-          ...previous,
-          ...this.#userMessagesFromPayload(payload, context, previous),
-          { role: "assistant", content: finalData.content ?? [] }
-        ],
-        context
-      )
-    );
+    const automifyResponse = this.#fromAnthropicResponse(finalData, payload);
+    // Signed thinking blocks are bound to the exact messages that preceded them.
+    transcripts.set(automifyResponse.id, {
+      system,
+      tools,
+      messages: [
+        ...(finalRequest.messages ?? request.messages),
+        { role: "assistant", content: finalData.content ?? [] }
+      ]
+    });
 
     return automifyResponse;
+  }
+
+  #transcriptsFor(run) {
+    if (!run) return this.transcripts;
+
+    let transcripts = this.#runTranscripts.get(run);
+    if (!transcripts) {
+      transcripts = new Map();
+      this.#runTranscripts.set(run, transcripts);
+    }
+    return transcripts;
   }
 
   #headers(request) {
@@ -119,14 +132,12 @@ export class AnthropicModelAdapter {
     return headers;
   }
 
-  async #toAnthropicRequest(payload, context) {
-    const previous = payload.previous_response_id ? (this.transcripts.get(payload.previous_response_id) ?? []) : [];
-    const messages = compactMessagesForRequest(
-      [...previous, ...this.#userMessagesFromPayload(payload, context, previous)],
-      context
-    );
-    const tools = this.#toolsFromPayload(payload);
+  #toAnthropicRequest(payload, context, previous) {
+    const history = previous?.messages ?? [];
+    const messages = [...history, ...this.#userMessagesFromPayload(payload, context, history)];
+    const tools = payload.tools === undefined ? (previous?.tools ?? []) : this.#toolsFromPayload(payload);
     const usesStableComputerToolset = tools.some((tool) => tool.type === STABLE_COMPUTER_TOOL_TYPE);
+    const toolChoice = payload.tool_choice ?? payload.toolChoice;
 
     return removeUndefined({
       model: assertModel(payload.model),
@@ -135,13 +146,10 @@ export class AnthropicModelAdapter {
       top_p: payload.top_p,
       top_k: payload.top_k,
       stop_sequences: payload.stop_sequences,
-      system: payload.system ?? payload.instructions,
+      system: payload.system ?? payload.instructions ?? previous?.system,
       metadata: payload.metadata,
       thinking: payload.thinking,
-      tool_choice:
-        payload.tool_choice ??
-        payload.toolChoice ??
-        (usesStableComputerToolset ? { type: "auto", disable_parallel_tool_use: true } : undefined),
+      tool_choice: anthropicToolChoice(toolChoice, usesStableComputerToolset),
       messages,
       tools: tools.length ? tools : undefined
     });
@@ -226,7 +234,7 @@ export class AnthropicModelAdapter {
     return tools;
   }
 
-  #fromAnthropicResponse(data, context, payload = {}) {
+  #fromAnthropicResponse(data, payload) {
     const output = [];
     const stableComputerUses = (data.content ?? []).filter(isStableComputerToolUse);
 
@@ -276,33 +284,13 @@ export class AnthropicModelAdapter {
   }
 }
 
-function compactMessagesForRequest(messages, context) {
-  if (context.surface !== "computer" || context.phase !== "continue") return messages;
-
-  const currentUser = messages.at(-1);
-  const latestAssistant = [...messages].reverse().find((item) => item?.role === "assistant");
-  const initialUser = messages.find((item) => item?.role === "user");
-  if (!currentUser || currentUser.role !== "user" || !latestAssistant || !initialUser) return messages;
-
-  return [textOnlyUserMessage(initialUser), latestAssistant, currentUser].filter(Boolean);
-}
-
-function compactMessagesForStorage(messages, context) {
-  if (context.surface !== "computer") return messages;
-
-  const latestAssistant = [...messages].reverse().find((item) => item?.role === "assistant");
-  const initialUser = messages.find((item) => item?.role === "user");
-  if (!latestAssistant || !initialUser) return messages;
-
-  return [textOnlyUserMessage(initialUser), latestAssistant].filter(Boolean);
-}
-
-function textOnlyUserMessage(message) {
-  const content = Array.isArray(message?.content)
-    ? message.content.filter((block) => block?.type === "text" && typeof block.text === "string")
-    : [];
-  if (content.length === 0) return null;
-  return { role: "user", content };
+function anthropicToolChoice(choice, usesStableComputerToolset) {
+  if ((choice === undefined || choice === "auto") && usesStableComputerToolset) {
+    return { type: "auto", disable_parallel_tool_use: true };
+  }
+  if (choice === "auto" || choice === "none") return { type: choice };
+  if (choice === "required") return { type: "any" };
+  return choice;
 }
 
 function imageDimensions(value) {
@@ -455,7 +443,8 @@ function computerToolTypeForModel(model) {
   if (
     /claude-(?:fable|mythos)-5(?:-1)?(?:$|[-:])/.test(value) ||
     /claude-opus-(?:4-8|5)(?:$|[-:])/.test(value) ||
-    /claude-sonnet-5(?:$|[-:])/.test(value)
+    /claude-sonnet-5(?:$|[-:])/.test(value) ||
+    /claude-haiku-5-5(?:$|[-:])/.test(value)
   ) {
     return STABLE_COMPUTER_TOOL_TYPE;
   }

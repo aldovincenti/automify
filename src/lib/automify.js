@@ -5,6 +5,7 @@ import { AutomifyError, MaxStepsExceededError, SafetyCheckError } from "./errors
 import { OpenAIResponsesClient } from "./openai-responses-client.js";
 import { toDataUrl } from "./adapter-toolkit.js";
 import { filesToEvaluate } from "./file-data.js";
+import { modelRun } from "./model-adapter.js";
 import { buildRunResult, buildTextConfig } from "./result.js";
 import { startScreenRecording } from "./screen-recording.js";
 import { createTask } from "./task.js";
@@ -108,6 +109,7 @@ export class Automify {
     const previousSilent = this.silent;
     if ("silent" in options) this.silent = options.silent;
     let screenRecording = null;
+    const run = {};
 
     try {
       const maxSteps = options.maxSteps ?? this.maxSteps;
@@ -172,7 +174,8 @@ export class Automify {
           safety_identifier: options.safetyIdentifier ?? this.safetyIdentifier,
           truncation: "auto"
         }),
-        { phase: "initial", surface: "computer", requestOptions: options.requestOptions ?? this.requestOptions, trace }
+        { phase: "initial", surface: "computer", requestOptions: options.requestOptions ?? this.requestOptions, trace },
+        run
       );
 
       for (let step = 0; step < maxSteps; step += 1) {
@@ -362,7 +365,8 @@ export class Automify {
             step,
             requestOptions: options.requestOptions ?? this.requestOptions,
             trace
-          }
+          },
+          run
         );
       }
 
@@ -608,12 +612,12 @@ export class Automify {
     }
   }
 
-  async #createResponse(payload, meta) {
+  async #createResponse(payload, meta, run) {
     const { trace, ...publicMeta } = meta;
     await callHook(this.onRequest, payload, publicMeta);
     this.#debug("request", { meta: publicMeta, payload: summarizePayload(payload) });
     const startedAt = Date.now();
-    const response = await this.client.createResponse(payload, publicMeta);
+    const response = await this.client.createResponse(payload, { ...publicMeta, [modelRun]: run });
     const durationMs = Date.now() - startedAt;
     await callHook(this.onResponse, response, publicMeta);
     this.#debug("response", { meta: publicMeta, durationMs, response: summarizeResponse(response) });

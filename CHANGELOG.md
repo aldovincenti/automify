@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Updated the OpenAI examples and live tests to GPT-6.2 Sol and added coverage for the current GPT computer use models.
+- Added automatic Claude Haiku 5.5 computer use and preserved the signed conversation history during Claude runs.
+
 ## 0.1.0
 
 - Changed `.do()` to accept one run object: use `{ data, output, ...options }` instead of a separate data argument.

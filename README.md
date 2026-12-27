@@ -52,28 +52,25 @@ Chromium is installed by the package `postinstall` script. Skip it with:
 AUTOMIFY_SKIP_BROWSER_INSTALL=1 npm install automify
 ```
 
-Requirements: Node.js `20.12.2+` and a provider config. OpenAI examples use the explicit `gpt-5.6-sol`
-model ID so logs, usage, and evaluations identify the selected tier unambiguously. The moving `gpt-5.6` alias currently
-routes to Sol; use `gpt-5.6-terra` when cost and latency need a stronger balance, or `gpt-5.6-luna` for high-volume,
-cost-sensitive work. Override an example without editing it by setting `OPENAI_MODEL` where that example supports the
-environment variable.
+Requirements include Node.js `20.12.2+` and a provider config. OpenAI examples use `gpt-6.2-sol`. Set `OPENAI_MODEL`
+to try `gpt-6.3-astra` for more demanding tasks, `gpt-6.1-terra` for visual tasks, or `gpt-6-luna` for high-volume work.
+These models all support computer use and function calling through the Responses API.
 
-GPT-5.6 defaults to `medium` reasoning. Use it as the initial baseline, then compare `low` on representative tasks if
-latency or token use matters:
+You can tune reasoning effort for your workflow.
 
 ```js
 const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: process.env.OPENAI_MODEL ?? "gpt-5.6-sol"
+    model: process.env.OPENAI_MODEL ?? "gpt-6.2-sol"
   },
   reasoning: { effort: "low", summary: "concise" }
 });
 ```
 
-See OpenAI's [GPT-5.6 model guidance](https://developers.openai.com/api/docs/guides/latest-model) before changing model
-tier or reasoning effort in production; validate quality, latency, and cost on your own automation traces.
+OpenAI documents the supported reasoning settings and capabilities for each model.
+[OpenAI model catalog](https://developers.openai.com/api/docs/models)
 
 Automify is published as an ES module package, so the examples use modern `import` syntax:
 
@@ -181,7 +178,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -280,7 +277,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -372,7 +369,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -397,7 +394,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -724,7 +721,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 ```
@@ -736,17 +733,20 @@ const automify = initAutomify({
   provider: {
     type: "anthropic",
     apiKey: process.env.ANTHROPIC_API_KEY,
-    model: "claude-opus-5",
+    model: process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-6",
     // Optional: provider-specific settings.
     maxTokens: 4096
   }
 });
 ```
 
-Anthropic computer use is selected automatically from the model. Opus 5, Opus 4.8, Sonnet 5, Fable 5/5.1, and
-Mythos 5/5.1 use the stable `computer_toolset_20260801` protocol without a beta header. Opus 4.5–4.7 and Sonnet
-4.6 use `computer_20251124`; Sonnet 4.5 and Haiku 4.5 use `computer_20250124`, with the matching beta header added
-automatically. `computerToolType`, `betas`, and `computerToolsetConfigs` remain available as explicit overrides.
+Automify selects the stable `computer_toolset_20260801` for Claude Opus 5.x, Sonnet 5.x, Fable 5.x, Mythos 5.x,
+Haiku 5.5, and Opus 4.8. It adds the matching beta header for older tool versions. `computerToolType`, `betas`,
+and `computerToolsetConfigs` are available as overrides.
+[Claude computer use documentation](https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool)
+
+Browser and desktop runs keep earlier screenshots, tool results, and signed thinking blocks intact when sending each
+new turn to Claude. The history is scoped to one `.do()` call.
 
 ```js
 const automify = initAutomify({
@@ -776,6 +776,7 @@ Use the adapter toolkit when a custom provider needs to emit computer use action
 - `examples/desktop-docker.js`
 - `examples/desktop-qemu.js`
 - `examples/custom-computer.js`
+- `examples/anthropic-provider.js`
 - `examples/custom-model-adapter.js`
 
 ## Tests

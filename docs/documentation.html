@@ -174,7 +174,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -586,7 +586,7 @@ await cli.do("Refactor and run tests", { maxSteps: 40 });</code></pre>
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });</code></pre>
             </div>
@@ -596,7 +596,7 @@ await cli.do("Refactor and run tests", { maxSteps: 40 });</code></pre>
   provider: {
     type: "anthropic",
     apiKey: process.env.ANTHROPIC_API_KEY,
-    model: "claude-opus-5"
+    model: "claude-sonnet-5-6"
   }
 });</code></pre>
             </div>
@@ -610,19 +610,15 @@ await cli.do("Refactor and run tests", { maxSteps: 40 });</code></pre>
             no ambiguity about which provider owns the model string. Use direct factories such as `createAutomify()`
             only when you need the lower-level client API.
           </p>
-          <h3>Choosing a GPT-5.6 model</h3>
+          <h3>Choosing a GPT model</h3>
           <p>
-            The examples use the explicit `gpt-5.6-sol` model ID so logs, usage, and evaluations identify the selected
-            tier unambiguously. The `gpt-5.6` alias currently routes to Sol. Choose `gpt-5.6-terra` when cost and latency
-            need a stronger balance, or `gpt-5.6-luna` for high-volume, cost-sensitive work.
+            The examples use `gpt-6.2-sol`. Choose `gpt-6.3-astra` for more demanding tasks, `gpt-6.1-terra`
+            for visual tasks, or `gpt-6-luna` for high-volume work.
           </p>
           <p>
-            GPT-5.6 defaults to `medium` reasoning. Use it as the initial baseline, then compare `low` on representative
-            tasks if latency or token use matters. Pass
-            `reasoning: { effort: "low", summary: "concise" }` to `initAutomify()` or an individual run to override it.
-            Review the
-            <a href="https://developers.openai.com/api/docs/guides/latest-model">official GPT-5.6 model guidance</a>
-            before changing model tier or reasoning effort in production.
+            Pass `reasoning: { effort: "low", summary: "concise" }` to `initAutomify()` or an individual run
+            to set reasoning effort. See the supported settings in the
+            <a href="https://developers.openai.com/api/docs/models">OpenAI model catalog</a>.
           </p>
         </section>
 
@@ -843,20 +839,24 @@ console.log(support.email);</code></pre>
           <h2>Anthropic computer use follows the selected model.</h2>
           <p>
             The built-in Anthropic provider automatically selects the stable `computer_toolset_20260801` protocol for
-            Opus 5, Opus 4.8, Sonnet 5, Fable 5/5.1, and Mythos 5/5.1. It selects the compatible legacy computer tool
-            and matching beta header for currently supported 4.x and Haiku models.
+            Opus 5.x, Sonnet 5.x, Fable 5.x, Mythos 5.x, Haiku 5.5, and Opus 4.8. It adds the matching beta
+            header for older tool versions.
           </p>
           <pre><code>const automify = initAutomify({
   provider: {
     type: "anthropic",
     apiKey: process.env.ANTHROPIC_API_KEY,
-    model: "claude-opus-5"
+    model: "claude-sonnet-5-6"
   }
 });</code></pre>
           <p>
             Use `computerToolType`, `betas`, or `computerToolsetConfigs` only when you need to override the automatic
             selection. Unsupported toolset members are disabled by default so every advertised action maps to the
             Automify computer adapters.
+          </p>
+          <p>
+            Browser and desktop runs preserve earlier screenshots, tool results, and signed thinking blocks
+            throughout each `.do()` call.
           </p>
         </section>
 
@@ -940,7 +940,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -1042,7 +1042,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -1131,7 +1131,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -1332,7 +1332,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -1400,7 +1400,7 @@ const automify = initAutomify({
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   }
 });
 
@@ -1515,7 +1515,7 @@ try {
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   },
   onComplete: async ({ surface, data, result, response }) => {
     await auditLog.write({
@@ -1624,7 +1624,7 @@ await browser.do("Summarize the page without leaving the allowed domain.", {
   provider: {
     type: "openai",
     apiKey: process.env.OPENAI_API_KEY,
-    model: "gpt-5.6-sol"
+    model: "gpt-6.2-sol"
   },
   onRequest: (payload, meta) => logRequest(payload, meta),
   onResponse: (response, meta) => logResponse(response, meta),
@@ -1681,7 +1681,7 @@ OPENAI_API_KEY=... npm run test:live</code></pre>
               <tr>
                 <th>`OPENAI_MODEL`</th>
                 <td>No</td>
-                <td>Model for live tests. Defaults to `OPENAI_TEXT_MODEL`, then `gpt-5.6-sol`.</td>
+                <td>Model for live tests. Defaults to `OPENAI_TEXT_MODEL`, then `gpt-6.2-sol`.</td>
               </tr>
               <tr>
                 <th>`OPENAI_TEXT_MODEL`</th>

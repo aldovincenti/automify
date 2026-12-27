@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { AutomifyError, MaxStepsExceededError } from "./errors.js";
 import { OpenAIResponsesClient } from "./openai-responses-client.js";
 import { filesToEvaluate } from "./file-data.js";
+import { modelRun } from "./model-adapter.js";
 import { applyCliPreset } from "./presets.js";
 import { buildRunResult, buildTextConfig } from "./result.js";
 import { createTask } from "./task.js";
@@ -164,6 +165,7 @@ export class CliAutomify {
     const { data, options } = normalizeDoArguments(runOptions, maybeOptions);
     const previousSilent = this.silent;
     if ("silent" in options) this.silent = options.silent;
+    const run = {};
 
     try {
       const maxSteps = options.maxSteps ?? this.maxSteps;
@@ -198,7 +200,8 @@ export class CliAutomify {
           safety_identifier: options.safetyIdentifier ?? this.safetyIdentifier,
           truncation: "auto"
         }),
-        { phase: "initial", surface: "cli", requestOptions }
+        { phase: "initial", surface: "cli", requestOptions },
+        run
       );
 
       for (let step = 0; step < maxSteps; step += 1) {
@@ -283,7 +286,8 @@ export class CliAutomify {
             text: buildTextConfig(options.output),
             truncation: "auto"
           }),
-          { phase: "continue", surface: "cli", step, requestOptions }
+          { phase: "continue", surface: "cli", step, requestOptions },
+          run
         );
       }
 
@@ -345,10 +349,10 @@ export class CliAutomify {
     }
   }
 
-  async #createResponse(payload, meta) {
+  async #createResponse(payload, meta, run) {
     await callHook(this.onRequest, payload, meta);
     this.#debug("request", { meta, payload: summarizePayload(payload) });
-    const response = await this.client.createResponse(payload, meta);
+    const response = await this.client.createResponse(payload, { ...meta, [modelRun]: run });
     await callHook(this.onResponse, response, meta);
     this.#debug("response", { meta, response: summarizeResponse(response) });
     return response;

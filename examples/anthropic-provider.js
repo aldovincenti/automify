@@ -4,7 +4,7 @@ const automify = initAutomify({
   provider: {
     type: "anthropic",
     apiKey: process.env.ANTHROPIC_API_KEY,
-    model: "claude-opus-5",
+    model: process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-6",
     maxTokens: 4096
   }
 });

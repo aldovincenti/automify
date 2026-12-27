@@ -1,5 +1,7 @@
 import { AutomifyError } from "./errors.js";
 
+export const modelRun = Symbol("modelRun");
+
 export function createModelAdapter(adapter, config = {}) {
   if (typeof adapter === "function") {
     return createModelAdapter(adapter(config), config);
